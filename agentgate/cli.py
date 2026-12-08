@@ -139,7 +139,7 @@ def run(
     """Run the golden set against the agent and write results.json.
 
     Exits 0 when the run completed (gating happens in `agentgate compare`),
-    1 if the budget cap aborted it, 2 on config/contract/connection errors.
+    1 if the request budget aborted it, 2 on config/contract/connection errors.
     """
     overrides = {
         k: v
@@ -160,7 +160,8 @@ def run(
     total_runs = len(ds.cases) * cfg.runs_per_case
     console.print(
         f"Running {len(ds.cases)} cases x {cfg.runs_per_case} runs against {cfg.endpoint} "
-        f"(concurrency {cfg.concurrency}, budget ${cfg.max_eval_cost_usd:.2f})"
+        f"(concurrency {cfg.concurrency}, budget {cfg.max_requests} requests, "
+        f"rate limit {cfg.rate_limit_rpm or 'none'} rpm)"
     )
     try:
         with Progress(console=console, transient=True) as progress:

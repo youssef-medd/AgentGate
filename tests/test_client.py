@@ -97,3 +97,50 @@ async def test_custom_headers_are_sent() -> None:
     async with AgentClient(URL, headers={"X-AgentGate-Target": "canary"}) as client:
         await client.chat("q")
     assert route.calls[0].request.headers["X-AgentGate-Target"] == "canary"
+
+
+class SleepRecorder:
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.calls.append(seconds)
+
+
+@respx.mock
+async def test_429_honours_retry_after() -> None:
+    respx.post(URL).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "7"}),
+            httpx.Response(429, headers={"Retry-After": "999"}),  # capped at 60
+            httpx.Response(429),  # no header: exponential backoff (0.5 * 2**2)
+            httpx.Response(200, json=FULL),
+        ]
+    )
+    sleep = SleepRecorder()
+    async with AgentClient(URL, retries=3, backoff_s=0.5, sleep=sleep) as client:
+        call = await client.chat("q")
+    assert call.response is not None and call.attempts == 4
+    assert sleep.calls == [7.0, 60.0, 2.0]
+
+
+@respx.mock
+async def test_429_exhausted_says_rate_limited() -> None:
+    respx.post(URL).mock(return_value=httpx.Response(429, headers={"Retry-After": "1"}))
+    async with AgentClient(URL, retries=1, sleep=SleepRecorder()) as client:
+        call = await client.chat("q")
+    assert call.error == "failed after 2 attempts: HTTP 429 (rate limited)"
+
+
+def test_retry_after_parsing() -> None:
+    from agentgate.client import retry_after_seconds
+
+    def r(value: str | None) -> float | None:
+        headers = {"Retry-After": value} if value is not None else {}
+        return retry_after_seconds(httpx.Response(429, headers=headers))
+
+    assert r("3") == 3.0
+    assert r("1.5") == 1.5
+    assert r("-4") == 0.0
+    assert r("Wed, 21 Oct 2026 07:28:00 GMT") is None
+    assert r(None) is None

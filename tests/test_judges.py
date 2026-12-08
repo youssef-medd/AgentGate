@@ -306,3 +306,23 @@ def test_runner_builds_judge_from_config(asgi_transport) -> None:
     runner = Runner(cfg, ds, client=AgentClient("http://mock/chat", transport=asgi_transport()))
     assert isinstance(runner.judge, JudgeClient)
     assert runner.judge.model == "gpt-4o-mini"
+
+
+async def test_judge_rate_limit_applies_to_real_calls_only(tmp_path: Path) -> None:
+    client, fake = judge(tmp_path, '{"score": 0.9}', rate_limit_rpm=60)
+    waits: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    client.rate_limiter._sleep = fake_sleep
+    await client.judge("faithfulness", FIELDS)
+    await client.judge("faithfulness", {**FIELDS, "answer": "other"})
+    await client.judge("faithfulness", FIELDS)  # cache hit: no slot needed
+    assert len(fake.prompts) == 2
+    assert len(waits) == 1
+
+
+def test_from_config_uses_judge_rate_limit(tmp_path: Path) -> None:
+    cfg = JudgeConfig(model="groq/openai/gpt-oss-20b", rate_limit_rpm=12)
+    assert JudgeClient.from_config(cfg, cache_dir=tmp_path).rate_limiter.rpm == 12

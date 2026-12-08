@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from agentgate.config import JudgeConfig
 from agentgate.llm import import_litellm
+from agentgate.ratelimit import RateLimiter
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 DEFAULT_CACHE_DIR = Path(".agentgate/cache")
@@ -150,6 +151,7 @@ class JudgeClient:
         cache_dir: Path | None = None,
         use_cache: bool = True,
         completion_fn: CompletionFn | None = None,
+        rate_limit_rpm: float | None = None,
     ):
         self.model = model
         self.prompt_version = prompt_version
@@ -157,11 +159,14 @@ class JudgeClient:
         directory = cache_dir or Path(os.environ.get("AGENTGATE_CACHE_DIR", DEFAULT_CACHE_DIR))
         self.cache = JudgeCache(directory) if use_cache else None
         self.completion_fn = completion_fn or litellm_completion
+        # Cache hits never wait: only real LLM calls are paced.
+        self.rate_limiter = RateLimiter(rate_limit_rpm)
         self.calls = 0
         self.cache_hits = 0
 
     @classmethod
     def from_config(cls, cfg: JudgeConfig, **kwargs: Any) -> JudgeClient:
+        kwargs.setdefault("rate_limit_rpm", cfg.rate_limit_rpm)
         return cls(cfg.model, cfg.prompt_version, cfg.temperature, **kwargs)
 
     async def judge(self, kind: JudgeKind, fields: dict[str, str]) -> JudgeVerdict:
@@ -180,6 +185,7 @@ class JudgeClient:
             return JudgeVerdict(hit["score"], hit.get("reason", ""), cached=True, cost_usd=0.0)
 
         prompt = Template(template).safe_substitute(fields)
+        await self.rate_limiter.acquire()
         self.calls += 1
         try:
             text, cost = await self.completion_fn(

@@ -6,7 +6,8 @@ runs_per_case: 3
 case_pass_threshold: 0.66  # 2 of 3 runs
 concurrency: 4
 timeout_s: 10
-max_eval_cost_usd: 0.50
+max_requests: 300
+rate_limit_rpm: null   # local mock agent: no provider limits
 models:
   small: mock-small
   large: mock-large

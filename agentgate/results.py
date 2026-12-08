@@ -20,7 +20,7 @@ RunStatus = Literal["pass", "fail", "error", "skipped"]
 
 
 class RunResult(BaseModel):
-    """One question asked once. ``skipped`` = not executed (budget cap reached)."""
+    """One question asked once. ``skipped`` = not executed (request budget reached)."""
 
     run_index: int
     status: RunStatus
@@ -82,6 +82,7 @@ class SuiteSummary(BaseModel):
     total_tokens: int
     total_cost_usd: float
     judge_cost_usd: float
+    agent_requests: int = 0  # /chat attempts, retries included
     judge_calls: int = 0  # real LLM calls made by the judge
     judge_cache_hits: int = 0  # verdicts served from the disk cache (free)
     min_pass_rate: float

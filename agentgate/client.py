@@ -4,6 +4,9 @@ Design choices:
 - **Async** so the runner can ask many questions in parallel.
 - **Retries** only for failures that are probably temporary (network errors,
   timeouts, HTTP 429 and 5xx). A 4xx or a malformed body will not fix itself.
+- **Backoff**: wait longer after each failed attempt (0.5 s, 1 s, 2 s...). On a
+  429 "rate limited" answer, the server's ``Retry-After`` header wins: it knows
+  exactly when our quota frees up, and retrying sooner only burns attempts.
 - **Client-side latency** is measured around the successful attempt. It is what
   a user would feel, and it cannot be "optimised" by an agent misreporting its
   own ``latency_ms``, so it is the number used for gating.
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +35,18 @@ from agentgate.contract import (
 )
 
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+MAX_RETRY_AFTER_S = 60.0  # never trust a server to park us for longer than this
+
+
+def retry_after_seconds(resp: httpx.Response) -> float | None:
+    """Seconds from a numeric ``Retry-After`` header, capped; None if absent or unparseable."""
+    raw = resp.headers.get("retry-after")
+    if raw is None:
+        return None
+    try:
+        return min(max(float(raw), 0.0), MAX_RETRY_AFTER_S)
+    except ValueError:
+        return None  # HTTP-date form: fall back to our own backoff
 
 
 class AgentUnavailable(Exception):
@@ -58,15 +74,17 @@ class AgentClient:
         health_url: str | None = None,
         *,
         timeout_s: float = 60.0,
-        retries: int = 2,
+        retries: int = 3,
         backoff_s: float = 0.5,
         headers: dict[str, str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.endpoint = endpoint
         self.health_url = health_url or derive_health_url(endpoint)
         self.retries = retries
         self.backoff_s = backoff_s
+        self._sleep = sleep
         self._http = httpx.AsyncClient(
             timeout=timeout_s, headers=headers or {}, transport=transport
         )
@@ -93,10 +111,13 @@ class AgentClient:
         body = ChatRequest(input=text, session_id=session_id).model_dump(exclude_none=True)
         last_error = "no attempt made"
         attempts = 0
+        wait_s: float | None = None  # set by Retry-After, else exponential backoff
         for attempt in range(self.retries + 1):
             attempts = attempt + 1
             if attempt:
-                await asyncio.sleep(self.backoff_s * 2 ** (attempt - 1))
+                backoff = self.backoff_s * 2 ** (attempt - 1)
+                await self._sleep(wait_s if wait_s is not None else backoff)
+                wait_s = None
             start = time.perf_counter()
             try:
                 resp = await self._http.post(self.endpoint, json=body)
@@ -110,6 +131,9 @@ class AgentClient:
 
             if resp.status_code in RETRYABLE_STATUS:
                 last_error = f"HTTP {resp.status_code}"
+                if resp.status_code == 429:
+                    last_error += " (rate limited)"
+                wait_s = retry_after_seconds(resp)
                 continue
             if resp.status_code != 200:
                 return ChatCall(None, None, attempts, f"HTTP {resp.status_code}: {resp.text[:200]}")

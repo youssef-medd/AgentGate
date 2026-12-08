@@ -16,6 +16,7 @@ CONFIG = parse_config(
         "endpoint": "http://t/chat",
         "dataset": "golden.json",
         "models": {"small": "gpt-4o-mini", "large": "gpt-4o"},
+        "rate_limit_rpm": None,  # unit tests never wait for rate-limit slots
     }
 )
 

@@ -111,15 +111,37 @@ async def test_cost_computed_from_price_table_when_agent_sends_none(
     assert results.summary.total_cost_usd == pytest.approx(9 * 0.002)
 
 
-async def test_budget_cap_aborts_remaining_runs(asgi_transport) -> None:
-    cfg = CONFIG.with_overrides(concurrency=1, max_eval_cost_usd=0.0001)
+async def test_request_budget_aborts_remaining_runs(asgi_transport) -> None:
+    cfg = CONFIG.with_overrides(concurrency=1, max_requests=4)
     results = await make_runner(asgi_transport("good"), config=cfg).run()
     s = results.summary
     assert results.aborted
-    assert "budget cap" in (results.abort_reason or "")
-    assert s.runs_skipped > 0
-    assert s.runs_total - s.runs_skipped < 9
+    assert "max_requests=4" in (results.abort_reason or "")
+    assert s.agent_requests == 4
+    assert s.runs_skipped == 5
     assert not s.meets_min_pass_rate
+
+
+async def test_retries_count_against_the_budget(asgi_transport) -> None:
+    # error500 + retries=1 -> every run costs 2 requests
+    cfg = CONFIG.with_overrides(concurrency=1, max_requests=4)
+    results = await make_runner(asgi_transport("error500"), config=cfg).run()
+    assert results.summary.agent_requests == 4
+    assert results.summary.runs_skipped == 7
+
+
+async def test_rate_limit_paces_chat_calls(asgi_transport) -> None:
+    cfg = CONFIG.with_overrides(rate_limit_rpm=60)
+    runner = make_runner(asgi_transport("good"), config=cfg)
+    waits: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    runner.rate_limiter._sleep = fake_sleep  # don't really wait 8 seconds in a test
+    await runner.run()
+    assert len(waits) == 8  # first call starts immediately, the other 8 wait for a slot
+    assert max(waits) == pytest.approx(8.0, abs=0.5)  # 9th call: 8 slots x 1 s later
 
 
 async def test_judge_checks_require_a_judge(asgi_transport) -> None:

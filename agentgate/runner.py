@@ -2,12 +2,14 @@
 
 - **N runs per case** because LLM output varies; a case passes if its pass rate
   reaches ``case_pass_threshold``.
-- **Concurrency** via a semaphore, so a 30-case x 3-run suite takes seconds, not minutes,
-  without flooding the agent (or its LLM provider's rate limits).
-- **Budget cap**: before each call we check the money spent so far (agent cost +
-  judge cost). Once the cap is reached, remaining runs are skipped and the run is
-  marked ``aborted``. Calls already in flight finish, so the real spend can exceed
-  the cap by at most ``concurrency`` calls.
+- **Concurrency** via a semaphore, so independent questions run in parallel.
+- **Rate limit** (``rate_limit_rpm``): /chat calls are paced so we stay under the
+  free tier's requests-per-minute limit instead of collecting 429 errors.
+- **Request budget** (``max_requests``): before each run we count requests used so
+  far (/chat attempts + real judge calls; cache hits are free). Once the budget is
+  used up, remaining runs are skipped and the run is marked ``aborted``. Runs already
+  in flight finish, so usage can exceed the budget by a few requests (at most
+  ``concurrency`` runs). On free tiers requests, not dollars, are the scarce resource.
 - A **contract violation** stops everything immediately: it is an agent bug, and
   scores computed from malformed data would be misleading.
 """
@@ -30,6 +32,7 @@ from agentgate.contract import ContractViolation, missing_optional_fields
 from agentgate.dataset import Case, Dataset
 from agentgate.judges.client import JudgeClient
 from agentgate.pricing import resolve_cost
+from agentgate.ratelimit import RateLimiter
 from agentgate.results import CaseResult, RunResult, RunResults, SuiteSummary
 from agentgate.stats import is_flaky, mean, pass_rate, percentile, wilson_interval
 
@@ -62,7 +65,8 @@ class Runner:
         )
         self.judge = judge
         self.on_run_done = on_run_done
-        self.spent_usd = 0.0
+        self.rate_limiter = RateLimiter(config.rate_limit_rpm)
+        self.agent_requests = 0  # /chat attempts, retries included
         self.aborted = False
         self.missing_optional: Counter[str] = Counter()
 
@@ -89,8 +93,8 @@ class Runner:
             models_seen=sorted({r.model for rs in runs.values() for r in rs if r.model}),
             aborted=self.aborted,
             abort_reason=(
-                f"budget cap ${self.config.max_eval_cost_usd:.2f} reached "
-                f"(spent ${self.spent_usd:.4f})"
+                f"request budget max_requests={self.config.max_requests} reached "
+                f"({self.requests_used} requests used)"
                 if self.aborted
                 else None
             ),
@@ -124,13 +128,15 @@ class Runner:
         return results
 
     async def _run_once(self, case: Case, index: int) -> RunResult:
-        if self.spent_usd >= self.config.max_eval_cost_usd:
+        if self.requests_used >= self.config.max_requests:
             self.aborted = True
-            return RunResult(run_index=index, status="skipped", error="budget cap reached")
+            return RunResult(run_index=index, status="skipped", error="request budget reached")
 
+        await self.rate_limiter.acquire()
         call: ChatCall = await self.client.chat(
             case.input, session_id=f"agentgate-{case.id}-{index}"
         )
+        self.agent_requests += call.attempts
         if call.response is None:
             return RunResult(
                 run_index=index, status="error", error=call.error, attempts=call.attempts
@@ -141,7 +147,6 @@ class Runner:
         for name in missing_optional_fields(response):
             self.missing_optional[name] += 1
         cost, cost_source = resolve_cost(meta)
-        self.spent_usd += cost or 0.0
 
         ctx = ScoringContext(
             config=self.config,
@@ -152,7 +157,6 @@ class Runner:
         )
         checks = [await score_check(response, chk, ctx) for chk in case.checks]
         judge_cost = sum(c.cost_usd for c in checks)
-        self.spent_usd += judge_cost
 
         statuses = {c.status for c in checks}
         status = "error" if "error" in statuses else "fail" if "fail" in statuses else "pass"
@@ -172,6 +176,11 @@ class Runner:
             judge_cost_usd=judge_cost,
             attempts=call.attempts,
         )
+
+    @property
+    def requests_used(self) -> int:
+        """Requests that count against the free-tier quota (judge cache hits are free)."""
+        return self.agent_requests + (self.judge.calls if self.judge else 0)
 
     def _aggregate_case(self, case: Case, runs: list[RunResult]) -> CaseResult:
         completed = [r for r in runs if r.completed]
@@ -229,6 +238,7 @@ class Runner:
             total_tokens=sum(r.tokens_total or 0 for r in all_runs),
             total_cost_usd=sum(r.cost_usd or 0.0 for r in all_runs),
             judge_cost_usd=sum(r.judge_cost_usd for r in all_runs),
+            agent_requests=self.agent_requests,
             judge_calls=self.judge.calls if self.judge else 0,
             judge_cache_hits=self.judge.cache_hits if self.judge else 0,
             min_pass_rate=min_rate,

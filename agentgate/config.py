@@ -36,6 +36,9 @@ class JudgeConfig(_Strict):
     prompt_version: str = "v1"
     # Pinned to 0 by default so the judge is as repeatable as the provider allows.
     temperature: float = Field(default=0.0, ge=0, le=2)
+    # Free tiers limit requests per minute *per model*; the judge uses its own model,
+    # so it gets its own pace. None = no limit (e.g. local Ollama).
+    rate_limit_rpm: float | None = Field(default=25, gt=0)
 
 
 class Thresholds(_Strict):
@@ -59,11 +62,16 @@ class EvalConfig(_Strict):
     case_pass_threshold: float = Field(default=0.66, gt=0, le=1)
     concurrency: int = Field(default=4, ge=1, le=64)
     timeout_s: float = Field(default=60, gt=0)
-    max_eval_cost_usd: float = Field(default=0.50, gt=0)
+    # Hard budget per run: /chat calls + real judge calls. Keeps a run inside free-tier
+    # daily limits (e.g. 1,000 requests/day/model) even if the golden set grows.
+    max_requests: int = Field(default=300, ge=1)
+    # Max /chat requests started per minute. None = no limit (local Ollama, mock agent).
+    # Note: one /chat may trigger several LLM calls inside the agent (classify, answer, ...).
+    rate_limit_rpm: float | None = Field(default=25, gt=0)
     judge: JudgeConfig | None = None
     thresholds: Thresholds = Field(default_factory=Thresholds)
     regression: RegressionLimits = Field(default_factory=RegressionLimits)
-    # Role -> real model name, e.g. {"small": "gpt-4o-mini"}. Lets golden sets say
+    # Role -> real model name, e.g. {"small": "groq/llama-3.1-8b-instant"}. Lets golden sets say
     # `model_used: small` so swapping providers does not break the dataset.
     models: dict[str, str] = Field(default_factory=dict)
     # Extra HTTP headers sent to the agent (e.g. X-AgentGate-Target: canary).

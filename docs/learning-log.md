@@ -163,3 +163,50 @@ A real judge needs a key in `.env` and a `judge:` block in an agent's config; we
 - If the judge returns "Looks good to me!" instead of JSON, should the check pass? Why not?
 - How does caching judge verdicts work, and what must the cache key include to stay correct?
 - Name three weaknesses of LLM judges and one mitigation for each.
+
+---
+
+## Update: moving to a 100% free stack ($0)
+
+The brief changed: the whole project must cost $0 and nothing may be able to bill us. Phases 0-3 were updated.
+
+**What changed**
+- `.env.example`: Groq free tier by default, Gemini free tier as fallback, Ollama for local dev. The judge uses a
+  *different* model than the agents (free-tier limits are per model).
+- `config.yaml`: `max_eval_cost_usd` was replaced by **`max_requests`** (request budget per run) and
+  **`rate_limit_rpm`** (+ `judge.rate_limit_rpm`).
+- `agentgate/ratelimit.py`: a small rate limiter that spaces calls evenly.
+- `agentgate/client.py`: 429 handling: exponential backoff, and the server's `Retry-After` header wins (capped at 60 s).
+- `agentgate/runner.py`: counts requests (`/chat` attempts + real judge calls) and stops at `max_requests`.
+- Cost is now reported as **list-price cost** (what it would cost on a paid plan) and still gated.
+- Folder layout for later phases: `deploy/charts/agent`, `deploy/analysis`, `infra/terraform/modules/cluster`,
+  `infra/terraform/envs/local` (kind + Argo Rollouts instead of AWS).
+- ADR 0003 records the decision. The repo is public, so GitHub Actions is free.
+
+**Free-tier limits checked on 2026-12-08** (they change; re-check before relying on them)
+
+| Provider | Model | RPM | RPD | Notes |
+|---|---|---|---|---|
+| Groq | `openai/gpt-oss-20b` | 30 | 1,000 | our default judge |
+| Groq | `openai/gpt-oss-120b` | 30 | 1,000 | |
+| Groq | `qwen/qwen3.8-27b` | 30 | 1,000 | preview model |
+| Groq | `llama-3.1-8b-instant`, `llama-3.3-70b-versatile` | ? | ? | production models, but missing from the limits table; check in the Groq console's Limits page |
+| Gemini | flash / flash-lite | ? | ? | limits are now only shown in the AI Studio dashboard |
+| Ollama | any local model | none | none | runs on the laptop (RTX 4050, 32 GB RAM) |
+
+Budget math for one live run: 30 cases x 2 runs = 60 `/chat` calls (each may make 2-3 LLM calls inside the agent)
+plus up to 60 judge calls (fewer with the cache). That fits a 1,000-requests-per-day tier several times a day.
+
+**Key concepts**
+1. **429 = the free tier's safety net.** "Too Many Requests" means "slow down", not "pay". That's what makes the
+   free tier safe: the worst case is a slow or aborted run, never a bill.
+2. **Backoff and `Retry-After`.** After a failure, wait longer each time (0.5 s, 1 s, 2 s...) so you don't hammer
+   a struggling server. If the server says "retry after 7 seconds", trust it: it knows when your quota frees up.
+3. **Client-side rate limiting.** Better than reacting to 429s is never causing them: pace yourself under the
+   limit. Requests, not dollars, are the scarce resource on a free tier, so the budget is counted in requests.
+
+**Interview questions**
+- What does HTTP 429 mean, and how should a client react to it?
+- Why honour a `Retry-After` header instead of using your own backoff schedule?
+- Why does the judge use a different model than the agent on a free tier?
+- If cost is $0 on a free tier, why still measure and gate on cost?

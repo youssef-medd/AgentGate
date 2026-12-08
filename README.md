@@ -3,9 +3,12 @@
 **An eval-gated CI/CD platform for LLM agents.** It catches quality, cost and latency regressions
 before deploy, with canary releases, auto-rollback and nightly drift detection.
 
+**Runs on a 100% free stack:** GitHub Actions (public repo), free-tier LLM APIs (Groq, Gemini) or local
+Ollama, Kubernetes in Docker (kind), Argo Rollouts and Terraform. No credit card anywhere.
+
 > Work in progress, built phase by phase. Done so far: the agent contract, config/dataset validation, the eval
-> runner (N runs per case, concurrency, budget cap), statistics (Wilson CI, p95) and LLM judges with caching.
-> See [docs/learning-log.md](docs/learning-log.md).
+> runner (N runs per case, concurrency, request budget, rate limiting), statistics (Wilson CI, p95) and LLM
+> judges with caching. See [docs/learning-log.md](docs/learning-log.md).
 
 ## Why
 

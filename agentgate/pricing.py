@@ -2,6 +2,11 @@
 
 Prefer the agent's own ``cost_usd`` (it may know about discounts or caching).
 Otherwise compute it from the *real* token counts with litellm's price table.
+
+On free tiers the actual bill is $0, so this is the **list-price cost**: what the
+run would cost on a paid plan. We still gate on it, because a change that makes
+every answer 3x more expensive would be a real regression in production.
+
 litellm is imported lazily because it is large and only needed here and in judges.
 """
 

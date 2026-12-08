@@ -83,3 +83,13 @@ def test_file_errors(tmp_path: Path) -> None:
     (tmp_path / "list.yaml").write_text("- a\n- b\n")
     with pytest.raises(ConfigError, match="must be a YAML mapping"):
         load_config(tmp_path / "list.yaml")
+
+
+def test_free_tier_defaults() -> None:
+    cfg = parse_config({**BASE, "judge": {"model": "groq/openai/gpt-oss-20b"}})
+    assert cfg.max_requests == 300
+    assert cfg.rate_limit_rpm == 25
+    assert cfg.judge is not None and cfg.judge.rate_limit_rpm == 25
+    assert parse_config({**BASE, "rate_limit_rpm": None}).rate_limit_rpm is None
+    with pytest.raises(ConfigError, match="max_eval_cost_usd: unknown key"):
+        parse_config({**BASE, "max_eval_cost_usd": 0.5})  # replaced by max_requests
