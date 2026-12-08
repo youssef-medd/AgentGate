@@ -63,6 +63,8 @@ def print_run_summary(results: RunResults, console: Console) -> None:
         f"cost/case {fmt_usd(s.mean_cost_per_case_usd)} | "
         f"total agent {fmt_usd(s.total_cost_usd)} + judge {fmt_usd(s.judge_cost_usd)}"
     )
+    if s.judge_calls or s.judge_cache_hits:
+        console.print(f"Judge: {s.judge_calls} LLM calls, {s.judge_cache_hits} cache hits")
     if s.flaky_cases:
         console.print(f"Flaky: {', '.join(s.flaky_cases)}")
     if s.runs_errored:

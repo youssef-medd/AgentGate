@@ -82,6 +82,8 @@ class SuiteSummary(BaseModel):
     total_tokens: int
     total_cost_usd: float
     judge_cost_usd: float
+    judge_calls: int = 0  # real LLM calls made by the judge
+    judge_cache_hits: int = 0  # verdicts served from the disk cache (free)
     min_pass_rate: float
     meets_min_pass_rate: bool
 

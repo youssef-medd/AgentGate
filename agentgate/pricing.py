@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Literal
 
 from agentgate.contract import ChatMetadata
+from agentgate.llm import import_litellm
 
 CostSource = Literal["agent", "price_table", "unknown"]
 
@@ -17,7 +18,7 @@ CostSource = Literal["agent", "price_table", "unknown"]
 def price_from_table(model: str, input_tokens: int, output_tokens: int) -> float | None:
     """USD cost from litellm's price table, or None if litellm or the model is unknown."""
     try:
-        import litellm
+        litellm = import_litellm()
     except ImportError:
         return None
     try:

@@ -28,6 +28,7 @@ from agentgate.client import AgentClient, ChatCall
 from agentgate.config import ConfigError, EvalConfig
 from agentgate.contract import ContractViolation, missing_optional_fields
 from agentgate.dataset import Case, Dataset
+from agentgate.judges.client import JudgeClient
 from agentgate.pricing import resolve_cost
 from agentgate.results import CaseResult, RunResult, RunResults, SuiteSummary
 from agentgate.stats import is_flaky, mean, pass_rate, percentile, wilson_interval
@@ -42,9 +43,11 @@ class Runner:
         dataset: Dataset,
         *,
         client: AgentClient | None = None,
-        judge: Any = None,
+        judge: JudgeClient | None = None,
         on_run_done: ProgressCallback | None = None,
     ):
+        if judge is None and config.judge is not None:
+            judge = JudgeClient.from_config(config.judge)
         if dataset.uses_judge() and judge is None:
             raise ConfigError(
                 "the dataset uses judge checks (faithfulness/llm_judge) but no judge is configured"
@@ -226,6 +229,8 @@ class Runner:
             total_tokens=sum(r.tokens_total or 0 for r in all_runs),
             total_cost_usd=sum(r.cost_usd or 0.0 for r in all_runs),
             judge_cost_usd=sum(r.judge_cost_usd for r in all_runs),
+            judge_calls=self.judge.calls if self.judge else 0,
+            judge_cache_hits=self.judge.cache_hits if self.judge else 0,
             min_pass_rate=min_rate,
             meets_min_pass_rate=rate is not None and rate >= min_rate and not self.aborted,
         )

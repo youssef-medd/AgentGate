@@ -15,7 +15,7 @@ from rich.progress import Progress
 
 from agentgate import __version__
 from agentgate.client import AgentClient, AgentUnavailable
-from agentgate.config import ConfigError, EvalConfig, load_config
+from agentgate.config import ConfigError, load_config
 from agentgate.contract import ContractViolation, missing_optional_fields
 from agentgate.dataset import DatasetError, load_dataset
 from agentgate.report import print_run_summary
@@ -166,9 +166,7 @@ def run(
         with Progress(console=console, transient=True) as progress:
             task = progress.add_task("evaluating", total=total_runs)
             results = asyncio.run(
-                Runner(
-                    cfg, ds, judge=build_judge(cfg), on_run_done=lambda *_: progress.advance(task)
-                ).run()
+                Runner(cfg, ds, on_run_done=lambda *_: progress.advance(task)).run()
             )
     except (ConfigError, ContractViolation, AgentUnavailable) as e:
         console.print(f"{FAIL} {e}")
@@ -178,8 +176,3 @@ def run(
     print_run_summary(results, console)
     console.print(f"Results written to {out}")
     raise typer.Exit(1 if results.aborted else 0)
-
-
-def build_judge(cfg: EvalConfig) -> None:
-    """LLM judge for faithfulness/llm_judge checks (added in Phase 3)."""
-    return None
