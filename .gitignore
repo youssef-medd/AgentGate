@@ -1,0 +1,40 @@
+# Secrets: never commit real keys. .env.example holds placeholders.
+.env
+.env.*
+!.env.example
+
+# Local assistant files (not part of the project)
+.claude/
+CLAUDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# AgentGate local state (judge cache, scratch results)
+.agentgate/
+results*.json
+!**/baselines/*.json
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.lock.hcl
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
