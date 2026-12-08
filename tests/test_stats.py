@@ -54,3 +54,21 @@ def test_mean_pass_rate_flaky() -> None:
     assert not is_flaky(1.0)
     assert not is_flaky(0.0)
     assert not is_flaky(None)
+
+
+@pytest.mark.parametrize(
+    ("threshold", "runs", "expected"),
+    [
+        (0.66, 3, 2),  # 2 of 3
+        (0.66, 2, 2),  # with 2 runs, both must pass (1/2 = 0.5 < 0.66)
+        (0.67, 3, 3),  # why the default is 0.66: 0.67 would demand 3/3
+        (1.0, 3, 3),
+        (0.5, 4, 2),
+        (0.07, 100, 7),  # float trap: 0.07 * 100 = 7.000000000000001 -> naive ceil gives 8
+        (0.0, 5, 0),
+    ],
+)
+def test_required_passes(threshold, runs, expected) -> None:
+    from agentgate.stats import required_passes
+
+    assert required_passes(threshold, runs) == expected

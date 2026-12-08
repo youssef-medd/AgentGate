@@ -39,6 +39,8 @@ class JudgeConfig(_Strict):
     # Free tiers limit requests per minute *per model*; the judge uses its own model,
     # so it gets its own pace. None = no limit (e.g. local Ollama).
     rate_limit_rpm: float | None = Field(default=25, gt=0)
+    # For reasoning models (gpt-oss: "low"; qwen3 on Groq: "none"). None = provider default.
+    reasoning_effort: str | None = None
 
 
 class Thresholds(_Strict):
@@ -58,7 +60,7 @@ class EvalConfig(_Strict):
     health: str | None = None
     dataset: str
     runs_per_case: int = Field(default=3, ge=1, le=50)
-    # 0.66, not 0.67: with 3 runs, 2/3 = 0.667 must pass (0.67 would silently demand 3/3).
+    # A case passes if passed_runs >= ceil(threshold x runs): 0.66 -> 2 of 3, or 2 of 2.
     case_pass_threshold: float = Field(default=0.66, gt=0, le=1)
     concurrency: int = Field(default=4, ge=1, le=64)
     timeout_s: float = Field(default=60, gt=0)
@@ -71,7 +73,7 @@ class EvalConfig(_Strict):
     judge: JudgeConfig | None = None
     thresholds: Thresholds = Field(default_factory=Thresholds)
     regression: RegressionLimits = Field(default_factory=RegressionLimits)
-    # Role -> real model name, e.g. {"small": "groq/llama-3.1-8b-instant"}. Lets golden sets say
+    # Role -> real model name, e.g. {"small": "groq/openai/gpt-oss-20b"}. Lets golden sets say
     # `model_used: small` so swapping providers does not break the dataset.
     models: dict[str, str] = Field(default_factory=dict)
     # Extra HTTP headers sent to the agent (e.g. X-AgentGate-Target: canary).

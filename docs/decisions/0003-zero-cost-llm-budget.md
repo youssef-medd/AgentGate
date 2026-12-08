@@ -13,9 +13,10 @@ models locally with no limits at all. With these constraints, money is no longer
 ## Decision
 
 - **LLM providers:** Groq free tier by default, Gemini API free tier as fallback, Ollama for local dev. Model
-  names live only in `.env` / `config.yaml` (litellm format, e.g. `groq/llama-3.1-8b-instant`); switching
+  names live only in `.env` / `config.yaml` (litellm format, e.g. `groq/openai/gpt-oss-20b`); switching
   provider is a config change, not a code change.
 - **The judge uses a different model than the agents**, so judge calls don't eat the agents' per-model quota.
+  Defaults (from Groq's Limits page): `gpt-oss-20b` small, `gpt-oss-120b` large, `qwen3.8-27b` judge.
 - **`max_requests` replaces `max_eval_cost_usd`.** The runner counts requests that hit the quota: every `/chat`
   attempt (retries included) plus every real judge call (cache hits are free). When the budget is used up,
   remaining runs are skipped and the run is marked `aborted`.

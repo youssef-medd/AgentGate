@@ -1,7 +1,7 @@
 """The eval runner: ask every case N times, score each answer, aggregate.
 
 - **N runs per case** because LLM output varies; a case passes if its pass rate
-  reaches ``case_pass_threshold``.
+  reaches ``case_pass_threshold`` (compared as counts: passes >= ceil(threshold x runs)).
 - **Concurrency** via a semaphore, so independent questions run in parallel.
 - **Rate limit** (``rate_limit_rpm``): /chat calls are paced so we stay under the
   free tier's requests-per-minute limit instead of collecting 429 errors.
@@ -34,7 +34,14 @@ from agentgate.judges.client import JudgeClient
 from agentgate.pricing import resolve_cost
 from agentgate.ratelimit import RateLimiter
 from agentgate.results import CaseResult, RunResult, RunResults, SuiteSummary
-from agentgate.stats import is_flaky, mean, pass_rate, percentile, wilson_interval
+from agentgate.stats import (
+    is_flaky,
+    mean,
+    pass_rate,
+    percentile,
+    required_passes,
+    wilson_interval,
+)
 
 ProgressCallback = Callable[[Case, RunResult], None]
 
@@ -204,7 +211,8 @@ class Runner:
             runs_completed=len(completed),
             runs_passed=n_passed,
             pass_rate=rate,
-            passed=rate is not None and rate >= self.config.case_pass_threshold,
+            passed=bool(completed)
+            and n_passed >= required_passes(self.config.case_pass_threshold, len(completed)),
             flaky=is_flaky(rate),
             mean_tokens=mean(tokens),
             mean_cost_usd=mean(costs),

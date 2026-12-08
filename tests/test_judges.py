@@ -32,10 +32,12 @@ class FakeLLM:
         self.cost = cost
         self.prompts: list[str] = []
         self.temperatures: list[float] = []
+        self.params: list[dict] = []
 
-    async def __call__(self, model, messages, temperature):
+    async def __call__(self, model, messages, temperature, **params):
         self.prompts.append(messages[0]["content"])
         self.temperatures.append(temperature)
+        self.params.append(params)
         out = self.outputs.pop(0) if len(self.outputs) > 1 else self.outputs[0]
         return out, self.cost
 
@@ -56,6 +58,11 @@ def judge(tmp_path: Path, *outputs: str, **kwargs) -> tuple[JudgeClient, FakeLLM
         ('Sure! Here is my verdict: {"score": 0.25, "reason": "x"} Hope this helps.', (0.25, "x")),
         ('{"score": "0.5"}', (0.5, "")),
         ('{"note": {"nested": true}} then {"score": 0.0, "reason": "none"}', None),
+        (
+            '<think>Draft: {"score": 0.1}? No, the fee is in the context.</think>'
+            '{"score": 0.9, "reason": "fee is supported"}',
+            (0.9, "fee is supported"),
+        ),
     ],
 )
 def test_parse_verdict_accepts_common_shapes(text, expected) -> None:
@@ -326,3 +333,18 @@ async def test_judge_rate_limit_applies_to_real_calls_only(tmp_path: Path) -> No
 def test_from_config_uses_judge_rate_limit(tmp_path: Path) -> None:
     cfg = JudgeConfig(model="groq/openai/gpt-oss-20b", rate_limit_rpm=12)
     assert JudgeClient.from_config(cfg, cache_dir=tmp_path).rate_limiter.rpm == 12
+
+
+async def test_reasoning_effort_is_sent_and_part_of_cache_key(tmp_path: Path) -> None:
+    low, low_fake = judge(tmp_path, '{"score": 0.9}', reasoning_effort="none")
+    await low.judge("faithfulness", FIELDS)
+    assert low_fake.params == [{"reasoning_effort": "none"}]
+
+    default, default_fake = judge(tmp_path, '{"score": 0.9}')
+    await default.judge("faithfulness", FIELDS)  # different setting -> not served from cache
+    assert default_fake.params == [{}]  # nothing extra sent when unset
+
+
+def test_from_config_passes_reasoning_effort(tmp_path: Path) -> None:
+    cfg = JudgeConfig(model="groq/qwen/qwen3.8-27b", reasoning_effort="none")
+    assert JudgeClient.from_config(cfg, cache_dir=tmp_path).reasoning_effort == "none"

@@ -187,10 +187,10 @@ The brief changed: the whole project must cost $0 and nothing may be able to bil
 
 | Provider | Model | RPM | RPD | Notes |
 |---|---|---|---|---|
-| Groq | `openai/gpt-oss-20b` | 30 | 1,000 | our default judge |
-| Groq | `openai/gpt-oss-120b` | 30 | 1,000 | |
-| Groq | `qwen/qwen3.8-27b` | 30 | 1,000 | preview model |
-| Groq | `llama-3.1-8b-instant`, `llama-3.3-70b-versatile` | ? | ? | production models, but missing from the limits table; check in the Groq console's Limits page |
+| Groq | `openai/gpt-oss-20b` | 30 | 1,000 | default **small** model |
+| Groq | `openai/gpt-oss-120b` | 30 | 1,000 | default **large** model |
+| Groq | `qwen/qwen3.8-27b` | 30 | 1,000 | default **judge** (preview model) |
+| Groq | `llama-3.1-8b-instant`, `llama-3.3-70b-versatile` | ? | ? | on the models page but not on the limits page, so not used |
 | Gemini | flash / flash-lite | ? | ? | limits are now only shown in the AI Studio dashboard |
 | Ollama | any local model | none | none | runs on the laptop (RTX 4050, 32 GB RAM) |
 
@@ -210,3 +210,27 @@ plus up to 60 judge calls (fewer with the cache). That fits a 1,000-requests-per
 - Why honour a `Retry-After` header instead of using your own backoff schedule?
 - Why does the judge use a different model than the agent on a free tier?
 - If cost is $0 on a free tier, why still measure and gate on cost?
+
+---
+
+## Update: brief v4 (pass rule by counts, model choice)
+
+**What changed**
+- A case now passes when `passed_runs >= ceil(case_pass_threshold x runs)`: integer counts, not float ratios
+  (`stats.required_passes()`). With the default 0.66: 2 of 3 runs, or 2 of 2.
+- Floats are inexact: `0.07 * 100` is `7.000000000000001`, and a plain `ceil` would demand 8 passes instead of 7.
+  The product is rounded to 9 decimals before `ceil`. There is a test for exactly this.
+- Default models follow Groq's Limits page: `gpt-oss-20b` (small), `gpt-oss-120b` (large), `qwen3.8-27b` (judge).
+- The judge supports `reasoning_effort` (sent to the provider, and part of the cache key), and the verdict parser
+  strips `<think>...</think>` blocks that reasoning models print before their answer.
+
+**Key concepts**
+1. **Compare counts, not floats.** "2 of 3 runs passed" is exact; "0.6667 >= 0.67" is a rounding accident. When a
+   rule is about counting things, compute with integers.
+2. **Reasoning models.** Models like gpt-oss and qwen3 "think" (generate hidden reasoning tokens) before answering.
+   Better answers on hard questions, but slower and more tokens. For simple tasks (a FAQ answer, a 0-1 score) a low
+   reasoning effort is enough. That's why latency and token thresholds must come from a real baseline run, not guesses.
+
+**Interview questions**
+- Why can comparing float ratios break a threshold rule, and how do you avoid it?
+- What is a reasoning model, and why would you lower its reasoning effort for an eval judge?

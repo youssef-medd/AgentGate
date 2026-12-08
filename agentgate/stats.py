@@ -63,6 +63,19 @@ def pass_rate(passed: int, total: int) -> float | None:
     return passed / total if total else None
 
 
+def required_passes(threshold: float, runs: int) -> int:
+    """How many of ``runs`` must pass: ``ceil(threshold * runs)``.
+
+    Gating on integer counts instead of comparing float ratios means 2/3 can never
+    fail on rounding (0.667 < 0.67). The product is rounded to 9 decimals first
+    because floats are inexact: 0.07 * 100 is 7.000000000000001, and a plain ceil
+    would demand 8 passes instead of 7.
+    """
+    if runs < 0 or not 0 <= threshold <= 1:
+        raise ValueError(f"invalid threshold={threshold} or runs={runs}")
+    return math.ceil(round(threshold * runs, 9))
+
+
 def is_flaky(rate: float | None) -> bool:
     """Flaky = sometimes passes, sometimes fails. Neither a stable pass nor a stable fail."""
     return rate is not None and 0 < rate < 1

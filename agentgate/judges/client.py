@@ -32,8 +32,8 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 DEFAULT_CACHE_DIR = Path(".agentgate/cache")
 
 JudgeKind = Literal["faithfulness", "rubric"]
-# (model, messages, temperature) -> (response text, cost in USD)
-CompletionFn = Callable[[str, list[dict[str, str]], float], Awaitable[tuple[str, float]]]
+# (model, messages, temperature, **provider params) -> (response text, cost in USD)
+CompletionFn = Callable[..., Awaitable[tuple[str, float]]]
 
 
 class JudgeError(Exception):
@@ -53,12 +53,16 @@ class JudgeVerdict:
 
 
 async def litellm_completion(
-    model: str, messages: list[dict[str, str]], temperature: float
+    model: str, messages: list[dict[str, str]], temperature: float, **params: Any
 ) -> tuple[str, float]:
-    """Default completion function: one litellm call, returning text and real cost."""
+    """Default completion function: one litellm call, returning text and real cost.
+
+    ``num_retries`` makes litellm back off and retry on 429s from free tiers.
+    Extra ``params`` (e.g. ``reasoning_effort``) are passed to the provider.
+    """
     litellm = import_litellm()
     response = await litellm.acompletion(
-        model=model, messages=messages, temperature=temperature, num_retries=2
+        model=model, messages=messages, temperature=temperature, num_retries=3, **params
     )
     text = response.choices[0].message.content or ""
     try:
@@ -77,15 +81,19 @@ def load_prompt(kind: JudgeKind, version: str) -> str:
 
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+# Reasoning models (e.g. qwen3) may print their thinking before the answer. That text
+# can contain braces or draft scores, so it must be removed before looking for JSON.
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 
 def parse_verdict(text: str) -> tuple[float, str]:
     """Extract ``{"score": 0..1, "reason": "..."}`` from judge output.
 
-    Tolerates code fences and chatter around the JSON (models add both), but the
-    score itself must be a real number in [0, 1]; anything else is a JudgeError.
+    Tolerates ``<think>`` blocks, code fences and chatter around the JSON (models add
+    all three), but the score itself must be a real number in [0, 1]; anything else is
+    a JudgeError.
     """
-    cleaned = _FENCE.sub("", text.strip())
+    cleaned = _FENCE.sub("", _THINK.sub("", text).strip())
     obj = _first_json_object(cleaned)
     if obj is None:
         raise JudgeError(f"judge output is not JSON: {text[:120]!r}")
@@ -152,10 +160,14 @@ class JudgeClient:
         use_cache: bool = True,
         completion_fn: CompletionFn | None = None,
         rate_limit_rpm: float | None = None,
+        reasoning_effort: str | None = None,
     ):
         self.model = model
         self.prompt_version = prompt_version
         self.temperature = temperature
+        # Reasoning models think before answering: slower and more tokens. A low effort
+        # keeps the judge fast and inside free-tier token limits. None = provider default.
+        self.reasoning_effort = reasoning_effort
         directory = cache_dir or Path(os.environ.get("AGENTGATE_CACHE_DIR", DEFAULT_CACHE_DIR))
         self.cache = JudgeCache(directory) if use_cache else None
         self.completion_fn = completion_fn or litellm_completion
@@ -167,6 +179,7 @@ class JudgeClient:
     @classmethod
     def from_config(cls, cfg: JudgeConfig, **kwargs: Any) -> JudgeClient:
         kwargs.setdefault("rate_limit_rpm", cfg.rate_limit_rpm)
+        kwargs.setdefault("reasoning_effort", cfg.reasoning_effort)
         return cls(cfg.model, cfg.prompt_version, cfg.temperature, **kwargs)
 
     async def judge(self, kind: JudgeKind, fields: dict[str, str]) -> JudgeVerdict:
@@ -176,6 +189,7 @@ class JudgeClient:
                 "model": self.model,
                 "prompt_version": self.prompt_version,
                 "temperature": self.temperature,
+                "reasoning_effort": self.reasoning_effort,
                 "kind": kind,
                 "fields": fields,
             }
@@ -188,8 +202,9 @@ class JudgeClient:
         await self.rate_limiter.acquire()
         self.calls += 1
         try:
+            extra = {"reasoning_effort": self.reasoning_effort} if self.reasoning_effort else {}
             text, cost = await self.completion_fn(
-                self.model, [{"role": "user", "content": prompt}], self.temperature
+                self.model, [{"role": "user", "content": prompt}], self.temperature, **extra
             )
         except Exception as e:
             raise JudgeError(f"judge call failed: {e!r}") from e
