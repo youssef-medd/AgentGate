@@ -55,7 +55,8 @@ class EvalConfig(_Strict):
     health: str | None = None
     dataset: str
     runs_per_case: int = Field(default=3, ge=1, le=50)
-    case_pass_threshold: float = Field(default=0.67, gt=0, le=1)
+    # 0.66, not 0.67: with 3 runs, 2/3 = 0.667 must pass (0.67 would silently demand 3/3).
+    case_pass_threshold: float = Field(default=0.66, gt=0, le=1)
     concurrency: int = Field(default=4, ge=1, le=64)
     timeout_s: float = Field(default=60, gt=0)
     max_eval_cost_usd: float = Field(default=0.50, gt=0)
@@ -103,6 +104,15 @@ class EvalConfig(_Strict):
             if candidate.is_file():
                 return candidate
         return candidates[0]
+
+    def with_overrides(self, **overrides: Any) -> EvalConfig:
+        """Copy with some fields replaced (CLI flags), re-validated, keeping base_dir."""
+        try:
+            updated = EvalConfig.model_validate({**self.model_dump(), **overrides})
+        except ValidationError as err:
+            raise ConfigError(f"Invalid override: {err}") from err
+        updated._base_dir = self._base_dir
+        return updated
 
     def resolve_model(self, name: str) -> str:
         """Map a role (``small``) to its model name; literal model names pass through."""

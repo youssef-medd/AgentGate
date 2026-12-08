@@ -3,7 +3,7 @@ agent: mock
 endpoint: ${MOCK_AGENT_URL:-http://127.0.0.1:8999}/chat
 dataset: golden.json
 runs_per_case: 3
-case_pass_threshold: 0.67
+case_pass_threshold: 0.66  # 2 of 3 runs
 concurrency: 4
 timeout_s: 10
 max_eval_cost_usd: 0.50

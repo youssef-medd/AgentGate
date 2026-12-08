@@ -76,3 +76,52 @@ uv run agentgate validate-dataset --config tests/fixtures/evals/config.yaml
 - Why gate on client-side latency rather than the latency the agent reports?
 - Why should unknown keys in the config be errors instead of being ignored?
 - Which HTTP errors should be retried, and which should not? Why?
+
+---
+
+## Phase 2: Check scorers, runner and stats
+
+**What was built**
+- `agentgate/checks/registry.py`: `@register("type")` maps a check type to its scorer; `score_check()` turns a
+  crashing scorer into an `error` result (never a silent pass).
+- Scorers: `text.py` (`answer_contains`, `answer_not_contains`, `answer_matches`), `trajectory.py`
+  (`must_retrieve`, `model_used` with roles, `steps_include`, `steps_order`), `budget.py`
+  (`max_latency_ms` on client latency, `max_tokens`, `max_cost_usd`).
+- `agentgate/stats.py`: Wilson 95% CI, percentiles (p50/p95), pass rate, flaky detection, all hand-written.
+- `agentgate/pricing.py`: agent-reported cost, else litellm's price table from real tokens.
+- `agentgate/runner.py`: cases x N runs, concurrency via a semaphore, budget cap, contract violations stop the run.
+- `agentgate/results.py`: the `results.json` schema (every run + aggregates). `agentgate/report.py`: console table.
+- CLI: `agentgate run --config ... --out results.json [--runs N] [--endpoint URL]`.
+
+**Brief correction:** `case_pass_threshold: 0.67` with 3 runs means 2/3 (= 0.667) *fails*, so every case would
+need 3/3. The default is now `0.66` (2 of 3 passes), matching the intent "a case passes if 2 of 3 runs pass".
+
+**Run it yourself**
+```bash
+make test
+uv run uvicorn tests.fixtures.mock_agent:app --port 8999          # terminal 1
+uv run agentgate run --config tests/fixtures/evals/config.yaml --out .agentgate/results.json
+# flaky agent: restart the mock with MOCK_AGENT_MODE=flaky and add --concurrency 1
+```
+
+**Key concepts**
+1. **Why N runs.** An LLM is a random process: the same prompt can give different answers. One run is one coin
+   flip. Asking 3 times turns "pass/fail" into a *rate* (0/3, 1/3, 2/3, 3/3), which is far more informative.
+2. **Flaky.** A case with 0 < pass rate < 1 sometimes passes and sometimes fails. It is neither a clear bug nor
+   clearly fine; it usually means a vague prompt, a borderline check, or temperature > 0. We list flaky cases
+   separately so they get fixed instead of randomly blocking or letting PRs through.
+3. **Confidence interval (Wilson).** "We measured 100% on 3 cases" sounds great, but the 95% CI is 44%-100%:
+   with so few cases, a mediocre agent could easily score 3/3 by luck. With 30 cases at 90% the CI is ~74%-97%;
+   with 300 it would be ~86%-93%. Width shrinks roughly with 1/sqrt(n). For gating this means: a small golden
+   set can only catch *big* regressions; a 3-point drop on 30 cases is indistinguishable from noise. That is
+   why the regression gate uses a tolerance (`max_pass_rate_drop`) and why the golden set should grow over time.
+   Wilson is used instead of the naive `p +/- 1.96*sqrt(p(1-p)/n)` because the naive one breaks at 0% / 100%
+   (it gives a zero-width interval) and can go outside [0, 1].
+
+**Interview questions**
+- Why can't you test an LLM agent with a single run per question?
+- What is a flaky eval case, and what would you do about one?
+- Your agent scored 28/30 last week and 26/30 today. Is that a regression? How would you decide?
+- Why use p95 latency instead of mean latency as a gate?
+- Why does the runner have a budget cap, and why can the real spend slightly exceed it?
+- How would you add a new check type without changing the runner?
