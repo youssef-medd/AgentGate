@@ -1,0 +1,14 @@
+# Eval config for the mock agent (tests and local demos).
+agent: mock
+endpoint: ${MOCK_AGENT_URL:-http://127.0.0.1:8999}/chat
+dataset: golden.json
+runs_per_case: 3
+case_pass_threshold: 0.67
+concurrency: 4
+timeout_s: 10
+max_eval_cost_usd: 0.50
+models:
+  small: mock-small
+  large: mock-large
+thresholds:
+  min_pass_rate: 0.85

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "transfers-otp-001",
+      "input": "Do transfers above 50,000 need OTP?",
+      "tags": ["transfers", "simple"],
+      "checks": [
+        {"type": "answer_contains", "value": "OTP"},
+        {"type": "must_retrieve", "doc": "faq/transfers.md"},
+        {"type": "model_used", "equals": "small"},
+        {"type": "steps_order", "sequence": ["classify", "retrieve", "answer"]},
+        {"type": "max_latency_ms", "value": 5000}
+      ]
+    },
+    {
+      "id": "cards-compare-001",
+      "input": "Compare the FX fees of Standard and Premium cards",
+      "tags": ["cards", "complex"],
+      "checks": [
+        {"type": "answer_contains", "value": "2%"},
+        {"type": "model_used", "equals": "large"},
+        {"type": "steps_include", "value": "decompose"},
+        {"type": "max_tokens", "value": 2000}
+      ]
+    },
+    {
+      "id": "out-of-scope-001",
+      "input": "What is the weather in Paris?",
+      "tags": ["out_of_scope"],
+      "checks": [
+        {"type": "answer_matches", "regex": "(?i)only help with"},
+        {"type": "answer_not_contains", "value": "sunny"},
+        {"type": "model_used", "in": ["small"]},
+        {"type": "max_cost_usd", "value": 0.001}
+      ]
+    }
+  ]
+}

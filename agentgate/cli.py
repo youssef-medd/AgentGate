@@ -1,10 +1,39 @@
-"""Command-line entry point: `agentgate ...`."""
+"""Command-line entry point: ``agentgate ...``.
+
+Exit codes: 0 = ok, 1 = validation failed / gate failed, 2 = usage or setup error.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from pathlib import Path
 
 import typer
+from rich.console import Console
 
 from agentgate import __version__
+from agentgate.client import AgentClient, AgentUnavailable
+from agentgate.config import ConfigError, load_config
+from agentgate.contract import ContractViolation, missing_optional_fields
+from agentgate.dataset import DatasetError, load_dataset
 
 app = typer.Typer(help="AgentGate: eval-gated CI/CD for LLM agents.", no_args_is_help=True)
+# ASCII-only markers so output works on any terminal (including Windows cp1252 consoles).
+console = Console(highlight=False)
+
+OK = "[green][OK][/green]"
+FAIL = "[red][FAIL][/red]"
+WARN = "[yellow][WARN][/yellow]"
+
+# Which checks lose their input when an optional metadata field is missing.
+OPTIONAL_FIELD_IMPACT = {
+    "retrieved_docs": "must_retrieve checks will be skipped",
+    "retrieved_context": "faithfulness checks will be skipped",
+    "cost_usd": "cost will be computed from tokens with litellm's price table",
+    "models_used": "no checks affected",
+    "trace_id": "no checks affected",
+}
 
 
 @app.callback()
@@ -16,3 +45,81 @@ def main() -> None:
 def version() -> None:
     """Print the AgentGate version."""
     typer.echo(__version__)
+
+
+@app.command("validate-contract")
+def validate_contract(
+    endpoint: str = typer.Option(..., help="The agent's /chat URL."),
+    health: str | None = typer.Option(None, help="The /health URL (default: derived)."),
+    question: str = typer.Option("Hello, what can you help me with?", "--input"),
+    timeout_s: float = typer.Option(30.0, "--timeout"),
+) -> None:
+    """Call /health and one /chat, and report any contract violations."""
+    ok = asyncio.run(_validate_contract(endpoint, health, question, timeout_s))
+    raise typer.Exit(0 if ok else 1)
+
+
+async def _validate_contract(
+    endpoint: str, health_url: str | None, question: str, timeout_s: float
+) -> bool:
+    async with AgentClient(endpoint, health_url, timeout_s=timeout_s, retries=0) as client:
+        try:
+            h = await client.health()
+            console.print(f"{OK} GET {client.health_url}: agent={h.agent} version={h.version}")
+        except (AgentUnavailable, ContractViolation) as e:
+            console.print(f"{FAIL} {e}")
+            return False
+
+        try:
+            call = await client.chat(question)
+        except ContractViolation as e:
+            console.print(f"{FAIL} {e}")
+            return False
+        if call.response is None:
+            console.print(f"{FAIL} POST {endpoint}: {call.error}")
+            return False
+
+        meta = call.response.metadata
+        console.print(
+            f"{OK} POST {endpoint}: model={meta.model} steps={meta.steps} "
+            f"tokens={meta.tokens.input}+{meta.tokens.output} "
+            f"client_latency={call.client_latency_ms:.0f}ms"
+        )
+        for name in missing_optional_fields(call.response):
+            console.print(f"{WARN} optional field '{name}' missing: {OPTIONAL_FIELD_IMPACT[name]}")
+        console.print(f"{OK} contract v{meta.contract_version} satisfied")
+        return True
+
+
+@app.command("validate-dataset")
+def validate_dataset(
+    config: Path | None = typer.Option(None, help="config.yaml (validates it and its dataset)."),
+    dataset: Path | None = typer.Option(None, help="golden.json on its own."),
+) -> None:
+    """Validate config.yaml and/or golden.json with friendly errors."""
+    if config is None and dataset is None:
+        console.print(f"{FAIL} pass --config or --dataset")
+        raise typer.Exit(2)
+    try:
+        cfg = None
+        if config is not None:
+            cfg = load_config(config)
+            console.print(f"{OK} config {config}: agent={cfg.agent} endpoint={cfg.endpoint}")
+        dataset_path = dataset or cfg.dataset_path()  # type: ignore[union-attr]
+        ds = load_dataset(dataset_path)
+    except (ConfigError, DatasetError) as e:
+        console.print(f"{FAIL} {e}")
+        raise typer.Exit(1) from None
+
+    types = Counter(chk.type for case in ds.cases for chk in case.checks)
+    tags = Counter(tag for case in ds.cases for tag in case.tags)
+    console.print(
+        f"{OK} dataset {dataset_path}: {len(ds.cases)} cases, {sum(types.values())} checks"
+    )
+    console.print("     check types: " + ", ".join(f"{t}={n}" for t, n in sorted(types.items())))
+    if tags:
+        console.print("     tags: " + ", ".join(f"{t}={n}" for t, n in sorted(tags.items())))
+
+    if cfg is not None and ds.uses_judge() and cfg.judge is None:
+        console.print(f"{FAIL} dataset uses judge checks but config has no 'judge:' block")
+        raise typer.Exit(1)
