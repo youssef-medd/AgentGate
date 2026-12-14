@@ -1,0 +1,22 @@
+[project]
+name = "novapay-faq"
+version = "0.1.0"
+description = "Agent A: NovaPay FAQ bot (RAG + routing, LangGraph). A demo agent for AgentGate."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "litellm>=1.60",
+    "langgraph>=0.2",
+]
+
+[tool.uv]
+# Not an installable library: the app runs from this folder (`uvicorn app.main:app`).
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
